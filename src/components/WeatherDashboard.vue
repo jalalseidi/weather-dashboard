@@ -39,11 +39,11 @@
         
         <div class="current-weather-main">
           <div class="temperature-section">
-            <div class="main-temp">{{ Math.round(currentWeather.main.temp) }}°C</div>
+            <div class="main-temp">{{ currentWeather.main.temp.toFixed(1) }}°C</div>
             <div class="weather-description">
               <p class="condition">{{ currentWeather.weather[0]?.main }}</p>
               <p class="description">{{ currentWeather.weather[0]?.description }}</p>
-              <p class="feels-like">Feels like {{ Math.round(currentWeather.main.feels_like) }}°C</p>
+              <p class="feels-like">Feels like {{ currentWeather.main.feels_like.toFixed(1) }}°C</p>
             </div>
           </div>
           
@@ -67,7 +67,7 @@
           </div>
           <div class="detail-item">
             <Wind :size="20" />
-            <span>{{ currentWeather.wind.speed }} km/h</span>
+            <span>{{ Math.round(currentWeather.wind.speed * 3.6) }} km/h</span>
             <label>Wind Speed</label>
           </div>
           <div class="detail-item">
@@ -77,8 +77,48 @@
           </div>
           <div class="detail-item">
             <Eye :size="20" />
-            <span>10 km</span>
+            <span>{{ Math.round(currentWeather.visibility / 1000) }} km</span>
             <label>Visibility</label>
+          </div>
+          <div class="detail-item">
+            <Sunrise :size="20" />
+            <span>{{ formatTime(currentWeather.sys.sunrise) }}</span>
+            <label>Sunrise</label>
+          </div>
+          <div class="detail-item">
+            <Sunset :size="20" />
+            <span>{{ formatTime(currentWeather.sys.sunset) }}</span>
+            <label>Sunset</label>
+          </div>
+          <div class="detail-item" v-if="uvIndex">
+            <Sun :size="20" />
+            <span>{{ uvIndex.value }}</span>
+            <label>UV Index</label>
+          </div>
+          <div class="detail-item" v-if="airQuality">
+            <Wind :size="20" />
+            <span>{{ getAirQualityText(airQuality.list[0].main.aqi) }}</span>
+            <label>Air Quality</label>
+          </div>
+        </div>
+
+        <!-- Additional Weather Info -->
+        <div class="additional-info">
+          <div class="info-row">
+            <span class="info-label">Min/Max Temperature:</span>
+            <span class="info-value">{{ Math.round(currentWeather.main.temp_min) }}° / {{ Math.round(currentWeather.main.temp_max) }}°</span>
+          </div>
+          <div class="info-row" v-if="currentWeather.clouds">
+            <span class="info-label">Cloud Cover:</span>
+            <span class="info-value">{{ currentWeather.clouds.all }}%</span>
+          </div>
+          <div class="info-row" v-if="currentWeather.wind.deg">
+            <span class="info-label">Wind Direction:</span>
+            <span class="info-value">{{ getWindDirection(currentWeather.wind.deg) }} ({{ currentWeather.wind.deg }}°)</span>
+          </div>
+          <div class="info-row" v-if="currentWeather.main.sea_level">
+            <span class="info-label">Sea Level Pressure:</span>
+            <span class="info-value">{{ currentWeather.main.sea_level }} hPa</span>
           </div>
         </div>
       </div>
@@ -109,6 +149,8 @@
               <CloudDrizzle :size="24" v-else />
             </div>
             <p class="hour-temp">{{ Math.round(hour.main.temp) }}°</p>
+            <p class="hour-humidity">{{ hour.main.humidity }}%</p>
+            <p class="hour-pop" v-if="hour.pop && hour.pop > 0.1">{{ Math.round(hour.pop * 100) }}%</p>
           </div>
         </div>
       </div>
@@ -130,7 +172,9 @@ import {
   Droplets,
   Wind,
   Gauge,
-  Eye
+  Eye,
+  Sunrise,
+  Sunset
 } from 'lucide-vue-next'
 import weatherService from '../services/weatherService.js'
 import WeatherChart from './WeatherChart.vue'
@@ -150,6 +194,8 @@ export default {
     Wind,
     Gauge,
     Eye,
+    Sunrise,
+    Sunset,
     WeatherChart
   },
   setup() {
@@ -159,6 +205,8 @@ export default {
     const loading = ref(false)
     const error = ref('')
     const lastSearchCity = ref('London')
+    const uvIndex = ref(null)
+    const airQuality = ref(null)
 
     const todayForecast = computed(() => {
       if (!forecastData.value) return []
@@ -209,12 +257,34 @@ export default {
         const weather = await weatherService.getCurrentWeather(city)
         currentWeather.value = weather
         lastSearchCity.value = city
-        await loadForecast(city)
+        
+        // Load additional data
+        await Promise.all([
+          loadForecast(city),
+          loadAdditionalWeatherData(weather.coord?.lat, weather.coord?.lon)
+        ])
+        
         searchCity.value = ''
       } catch (err) {
         error.value = `Failed to get weather data for ${city}`
       } finally {
         loading.value = false
+      }
+    }
+
+    const loadAdditionalWeatherData = async (lat, lon) => {
+      if (!lat || !lon) return
+      
+      try {
+        const [uvData, airData] = await Promise.all([
+          weatherService.getUVIndex(lat, lon),
+          weatherService.getAirQuality(lat, lon)
+        ])
+        
+        uvIndex.value = uvData
+        airQuality.value = airData
+      } catch (err) {
+        console.warn('Failed to load additional weather data:', err)
       }
     }
 
@@ -251,6 +321,28 @@ export default {
       })
     }
 
+    const getWindDirection = (degrees) => {
+      const directions = [
+        'N', 'NNE', 'NE', 'ENE',
+        'E', 'ESE', 'SE', 'SSE',
+        'S', 'SSW', 'SW', 'WSW',
+        'W', 'WNW', 'NW', 'NNW'
+      ]
+      const index = Math.round(degrees / 22.5) % 16
+      return directions[index]
+    }
+
+    const getAirQualityText = (aqi) => {
+      const qualityLevels = {
+        1: 'Good',
+        2: 'Fair', 
+        3: 'Moderate',
+        4: 'Poor',
+        5: 'Very Poor'
+      }
+      return qualityLevels[aqi] || 'Unknown'
+    }
+
     onMounted(() => {
       loadWeatherData('London')
     })
@@ -262,11 +354,15 @@ export default {
       loading,
       error,
       todayForecast,
+      uvIndex,
+      airQuality,
       searchWeather,
       getCurrentLocation,
       retryLastSearch,
       formatDate,
-      formatTime
+      formatTime,
+      getWindDirection,
+      getAirQualityText
     }
   }
 }
@@ -429,8 +525,8 @@ export default {
 
 .weather-details {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 20px;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 15px;
   padding-top: 30px;
   border-top: 1px solid #e9ecef;
 }
@@ -452,6 +548,36 @@ export default {
 .detail-item label {
   color: #636e72;
   font-size: 0.9rem;
+}
+
+.additional-info {
+  margin-top: 25px;
+  padding-top: 25px;
+  border-top: 1px solid #e9ecef;
+}
+
+.info-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid #f8f9fa;
+}
+
+.info-row:last-child {
+  border-bottom: none;
+}
+
+.info-label {
+  font-weight: 500;
+  color: #636e72;
+  font-size: 0.95rem;
+}
+
+.info-value {
+  font-weight: 600;
+  color: #2d3436;
+  font-size: 0.95rem;
 }
 
 .forecast-section, .hourly-forecast {
@@ -502,7 +628,21 @@ export default {
 .hour-temp {
   font-weight: bold;
   color: #2d3436;
-  margin: 10px 0 0 0;
+  margin: 10px 0 5px 0;
+  font-size: 1.1rem;
+}
+
+.hour-humidity {
+  font-size: 0.8rem;
+  color: #636e72;
+  margin: 0;
+}
+
+.hour-pop {
+  font-size: 0.75rem;
+  color: #74b9ff;
+  margin: 2px 0 0 0;
+  font-weight: 500;
 }
 
 @media (max-width: 768px) {
