@@ -2,19 +2,44 @@
   <div class="weather-dashboard">
     <header class="dashboard-header">
       <h1>Weather Dashboard</h1>
+      <div class="api-status" :class="{ 'api-active': isUsingRealData, 'api-mock': !isUsingRealData }">
+        <div class="status-indicator"></div>
+        <span v-if="isUsingRealData">Live Weather Data</span>
+        <span v-else>Demo Mode - Add API Key for Live Data</span>
+      </div>
       <div class="search-container">
-        <input
-          v-model="searchCity"
-          @keyup.enter="searchWeather"
-          placeholder="Enter city name..."
-          class="search-input"
-        />
-        <button @click="searchWeather" class="search-btn">
-          <Search :size="20" />
-        </button>
-        <button @click="getCurrentLocation" class="location-btn">
-          <MapPin :size="20" />
-        </button>
+        <div class="search-wrapper">
+          <input
+            v-model="searchCity"
+            @keyup.enter="searchWeather"
+            @input="onSearchInput"
+            @focus="showSuggestions = true"
+            @blur="hideSuggestions"
+            placeholder="Enter city name..."
+            class="search-input"
+          />
+          <button @click="searchWeather" class="search-btn">
+            <Search :size="20" />
+          </button>
+          <button @click="getCurrentLocation" class="location-btn">
+            <MapPin :size="20" />
+          </button>
+          
+          <!-- City Suggestions Dropdown -->
+          <div v-if="showSuggestions && citySuggestions.length > 0" class="suggestions-dropdown">
+            <div
+              v-for="(suggestion, index) in citySuggestions"
+              :key="index"
+              @mousedown="selectCity(suggestion)"
+              class="suggestion-item"
+            >
+              <div class="city-info">
+                <span class="city-name">{{ suggestion.name }}</span>
+                <span class="city-details">{{ suggestion.state ? suggestion.state + ', ' : '' }}{{ getCountryName(suggestion.country) }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </header>
 
@@ -207,6 +232,10 @@ export default {
     const lastSearchCity = ref('London')
     const uvIndex = ref(null)
     const airQuality = ref(null)
+    const citySuggestions = ref([])
+    const showSuggestions = ref(false)
+    const isUsingRealData = ref(false)
+    const searchTimeout = ref(null)
 
     const todayForecast = computed(() => {
       if (!forecastData.value) return []
@@ -218,7 +247,46 @@ export default {
 
     const searchWeather = async () => {
       if (!searchCity.value.trim()) return
+      showSuggestions.value = false
       await loadWeatherData(searchCity.value.trim())
+    }
+
+    const onSearchInput = async () => {
+      const query = searchCity.value.trim()
+      
+      // Clear previous timeout
+      if (searchTimeout.value) {
+        clearTimeout(searchTimeout.value)
+      }
+      
+      // Debounce the search
+      searchTimeout.value = setTimeout(async () => {
+        if (query.length >= 2) {
+          try {
+            const suggestions = await weatherService.getCitySuggestions(query)
+            citySuggestions.value = suggestions
+            showSuggestions.value = true
+          } catch (err) {
+            console.error('Failed to get city suggestions:', err)
+            citySuggestions.value = []
+          }
+        } else {
+          citySuggestions.value = []
+          showSuggestions.value = false
+        }
+      }, 300)
+    }
+
+    const selectCity = (suggestion) => {
+      searchCity.value = suggestion.name
+      showSuggestions.value = false
+      loadWeatherData(suggestion.name)
+    }
+
+    const hideSuggestions = () => {
+      setTimeout(() => {
+        showSuggestions.value = false
+      }, 150) // Delay to allow click events on suggestions
     }
 
     const getCurrentLocation = () => {
@@ -258,6 +326,9 @@ export default {
         currentWeather.value = weather
         lastSearchCity.value = city
         
+        // Check if we're using real data (real API responses have more fields)
+        isUsingRealData.value = !!(weather.coord && weather.dt && weather.timezone !== undefined)
+        
         // Load additional data
         await Promise.all([
           loadForecast(city),
@@ -266,7 +337,12 @@ export default {
         
         searchCity.value = ''
       } catch (err) {
-        error.value = `Failed to get weather data for ${city}`
+        if (err.message.includes('not found') || err.message.includes('Invalid API key')) {
+          error.value = err.message
+        } else {
+          error.value = `Failed to get weather data for ${city}`
+        }
+        isUsingRealData.value = false
       } finally {
         loading.value = false
       }
@@ -343,6 +419,19 @@ export default {
       return qualityLevels[aqi] || 'Unknown'
     }
 
+    const getCountryName = (countryCode) => {
+      const countryNames = {
+        'US': 'United States', 'GB': 'United Kingdom', 'CA': 'Canada', 'AU': 'Australia',
+        'DE': 'Germany', 'FR': 'France', 'IT': 'Italy', 'ES': 'Spain', 'NL': 'Netherlands',
+        'JP': 'Japan', 'CN': 'China', 'IN': 'India', 'BR': 'Brazil', 'RU': 'Russia',
+        'MX': 'Mexico', 'AR': 'Argentina', 'ZA': 'South Africa', 'EG': 'Egypt',
+        'TR': 'Turkey', 'SA': 'Saudi Arabia', 'AE': 'UAE', 'TH': 'Thailand',
+        'SG': 'Singapore', 'MY': 'Malaysia', 'ID': 'Indonesia', 'PH': 'Philippines',
+        'VN': 'Vietnam', 'KR': 'South Korea', 'TW': 'Taiwan', 'HK': 'Hong Kong'
+      }
+      return countryNames[countryCode] || countryCode
+    }
+
     onMounted(() => {
       loadWeatherData('London')
     })
@@ -356,13 +445,20 @@ export default {
       todayForecast,
       uvIndex,
       airQuality,
+      citySuggestions,
+      showSuggestions,
+      isUsingRealData,
       searchWeather,
+      onSearchInput,
+      selectCity,
+      hideSuggestions,
       getCurrentLocation,
       retryLastSearch,
       formatDate,
       formatTime,
       getWindDirection,
-      getAirQualityText
+      getAirQualityText,
+      getCountryName
     }
   }
 }
@@ -383,6 +479,45 @@ export default {
   margin-bottom: 30px;
 }
 
+.api-status {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 15px;
+  font-size: 0.9rem;
+  font-weight: 500;
+}
+
+.api-status.api-active {
+  color: #00b894;
+}
+
+.api-status.api-mock {
+  color: #fdcb6e;
+}
+
+.status-indicator {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  animation: pulse 2s infinite;
+}
+
+.api-active .status-indicator {
+  background-color: #00b894;
+}
+
+.api-mock .status-indicator {
+  background-color: #fdcb6e;
+}
+
+@keyframes pulse {
+  0% { opacity: 1; }
+  50% { opacity: 0.5; }
+  100% { opacity: 1; }
+}
+
 .dashboard-header h1 {
   color: white;
   font-size: 2.5rem;
@@ -393,9 +528,15 @@ export default {
 .search-container {
   display: flex;
   justify-content: center;
-  gap: 10px;
-  max-width: 400px;
+  max-width: 500px;
   margin: 0 auto;
+}
+
+.search-wrapper {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  flex: 1;
 }
 
 .search-input {
@@ -423,6 +564,52 @@ export default {
 
 .search-btn:hover, .location-btn:hover {
   transform: scale(1.05);
+}
+
+.suggestions-dropdown {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 60px; /* Account for buttons */
+  background: white;
+  border-radius: 10px;
+  box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+  z-index: 1000;
+  max-height: 300px;
+  overflow-y: auto;
+  margin-top: 5px;
+}
+
+.suggestion-item {
+  padding: 12px 16px;
+  cursor: pointer;
+  border-bottom: 1px solid #f8f9fa;
+  transition: background-color 0.2s;
+}
+
+.suggestion-item:last-child {
+  border-bottom: none;
+}
+
+.suggestion-item:hover {
+  background-color: #f8f9fa;
+}
+
+.city-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.city-name {
+  font-weight: 600;
+  color: #2d3436;
+  font-size: 0.95rem;
+}
+
+.city-details {
+  font-size: 0.8rem;
+  color: #636e72;
 }
 
 .loading {

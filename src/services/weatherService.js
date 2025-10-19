@@ -1,57 +1,126 @@
 import axios from 'axios'
 
-const API_KEY = import.meta.env.VITE_OPENWEATHER_API_KEY || 'demo_key'
+const API_KEY = import.meta.env.VITE_OPENWEATHER_API_KEY
 const BASE_URL = import.meta.env.VITE_API_BASE_URL || 'https://api.openweathermap.org/data/2.5'
+
+// Check if we have a valid API key
+const hasValidApiKey = () => {
+  return API_KEY && API_KEY !== 'demo_key' && API_KEY !== 'your_openweather_api_key_here' && API_KEY.length > 10
+}
 
 class WeatherService {
   // Get current weather by city name
   async getCurrentWeather(city) {
+    if (!hasValidApiKey()) {
+      console.warn('No valid API key found, using mock data. Add your OpenWeatherMap API key to .env file as VITE_OPENWEATHER_API_KEY')
+      return this.getMockCurrentWeather(city)
+    }
+
     try {
+      console.log(`Fetching real weather data for: ${city}`)
       const response = await axios.get(`${BASE_URL}/weather`, {
         params: {
           q: city,
           appid: API_KEY,
           units: 'metric'
-        }
+        },
+        timeout: 10000 // 10 second timeout
       })
+      console.log('✅ Real weather data received:', response.data.name)
       return response.data
     } catch (error) {
-      // Return mock data for demo purposes
-      return this.getMockCurrentWeather(city)
+      console.error('❌ API call failed:', error.response?.data?.message || error.message)
+      
+      if (error.response?.status === 404) {
+        throw new Error(`City "${city}" not found. Please check the spelling and try again.`)
+      } else if (error.response?.status === 401) {
+        throw new Error('Invalid API key. Please check your OpenWeatherMap API key.')
+      } else if (error.response?.status === 429) {
+        throw new Error('API rate limit exceeded. Please try again later.')
+      } else {
+        console.warn('API call failed, falling back to mock data')
+        return this.getMockCurrentWeather(city)
+      }
     }
   }
 
   // Get weather forecast
   async getWeatherForecast(city) {
+    if (!hasValidApiKey()) {
+      return this.getMockForecastWeather(city)
+    }
+
     try {
+      console.log(`Fetching forecast data for: ${city}`)
       const response = await axios.get(`${BASE_URL}/forecast`, {
         params: {
           q: city,
           appid: API_KEY,
           units: 'metric'
-        }
+        },
+        timeout: 10000
       })
+      console.log('✅ Real forecast data received')
       return response.data
     } catch (error) {
-      // Return mock data for demo purposes
+      console.error('❌ Forecast API call failed:', error.response?.data?.message || error.message)
+      
+      if (error.response?.status === 404) {
+        throw new Error(`Forecast for "${city}" not found.`)
+      }
+      
+      console.warn('Forecast API call failed, falling back to mock data')
       return this.getMockForecastWeather(city)
     }
   }
 
   // Get weather by coordinates
   async getWeatherByCoords(lat, lon) {
+    if (!hasValidApiKey()) {
+      return this.getMockCurrentWeather('Current Location')
+    }
+
     try {
+      console.log(`Fetching weather data for coordinates: ${lat}, ${lon}`)
       const response = await axios.get(`${BASE_URL}/weather`, {
         params: {
           lat,
           lon,
           appid: API_KEY,
           units: 'metric'
-        }
+        },
+        timeout: 10000
       })
+      console.log('✅ Real coordinate weather data received:', response.data.name)
       return response.data
     } catch (error) {
+      console.error('❌ Coordinate API call failed:', error.response?.data?.message || error.message)
+      console.warn('Coordinate API call failed, falling back to mock data')
       return this.getMockCurrentWeather('Current Location')
+    }
+  }
+
+  // Get city suggestions (geocoding)
+  async getCitySuggestions(query) {
+    if (!hasValidApiKey() || !query || query.length < 2) {
+      return this.getMockCitySuggestions(query)
+    }
+
+    try {
+      console.log(`Fetching city suggestions for: ${query}`)
+      const response = await axios.get(`http://api.openweathermap.org/geo/1.0/direct`, {
+        params: {
+          q: query,
+          limit: 5,
+          appid: API_KEY
+        },
+        timeout: 5000
+      })
+      console.log('✅ City suggestions received:', response.data.length)
+      return response.data
+    } catch (error) {
+      console.error('❌ City suggestions failed:', error.message)
+      return this.getMockCitySuggestions(query)
     }
   }
 
@@ -186,6 +255,36 @@ class WeatherService {
       'Rome': 'IT', 'Madrid': 'ES', 'Amsterdam': 'NL', 'Moscow': 'RU'
     }
     return countryCodes[city] || 'XX'
+  }
+
+  // Mock city suggestions for demo
+  getMockCitySuggestions(query) {
+    const cities = [
+      { name: 'London', country: 'GB', state: 'England', lat: 51.5074, lon: -0.1278 },
+      { name: 'New York', country: 'US', state: 'New York', lat: 40.7128, lon: -74.0060 },
+      { name: 'Paris', country: 'FR', state: 'Île-de-France', lat: 48.8566, lon: 2.3522 },
+      { name: 'Tokyo', country: 'JP', state: 'Tokyo', lat: 35.6762, lon: 139.6503 },
+      { name: 'Sydney', country: 'AU', state: 'New South Wales', lat: -33.8688, lon: 151.2093 },
+      { name: 'Mumbai', country: 'IN', state: 'Maharashtra', lat: 19.0760, lon: 72.8777 },
+      { name: 'Dubai', country: 'AE', state: 'Dubai', lat: 25.2048, lon: 55.2708 },
+      { name: 'Berlin', country: 'DE', state: 'Berlin', lat: 52.5200, lon: 13.4050 },
+      { name: 'Rome', country: 'IT', state: 'Lazio', lat: 41.9028, lon: 12.4964 },
+      { name: 'Madrid', country: 'ES', state: 'Community of Madrid', lat: 40.4168, lon: -3.7038 },
+      { name: 'Amsterdam', country: 'NL', state: 'North Holland', lat: 52.3676, lon: 4.9041 },
+      { name: 'Moscow', country: 'RU', state: 'Moscow', lat: 55.7558, lon: 37.6173 },
+      { name: 'Los Angeles', country: 'US', state: 'California', lat: 34.0522, lon: -118.2437 },
+      { name: 'Chicago', country: 'US', state: 'Illinois', lat: 41.8781, lon: -87.6298 },
+      { name: 'Toronto', country: 'CA', state: 'Ontario', lat: 43.6532, lon: -79.3832 }
+    ]
+
+    if (!query || query.length < 2) return cities.slice(0, 5)
+    
+    const filtered = cities.filter(city => 
+      city.name.toLowerCase().includes(query.toLowerCase()) ||
+      city.country.toLowerCase().includes(query.toLowerCase())
+    )
+    
+    return filtered.slice(0, 5)
   }
 
   getMockForecastWeather(city) {
